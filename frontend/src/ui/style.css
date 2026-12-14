@@ -79,21 +79,28 @@ button:disabled { cursor: default }
   --glass-shadow: inset 0 1px 14px var(--glow), 0 0 22px #36eced24, 0 6px 24px #00152440;
   --type: calc(clamp(17px, 1.4vw, 24px) * var(--scale));
   --tint: color-mix(in srgb, var(--ui-page-bg) 10%, transparent);
+  --shade: color-mix(in srgb, var(--ui-page-bg) 48%, transparent);
   display: flex;
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
   padding-bottom: max(8px, env(safe-area-inset-bottom));
   color: var(--ui-primary-text);
-  background: linear-gradient(var(--tint) 35%, color-mix(in srgb, var(--ui-page-bg) 48%, transparent)),
+  background: linear-gradient(var(--tint) 35%, var(--shade)),
               var(--ui-page-bg) url("../assets/dream-forest.jpg") center / cover;
 }
-.shell[data-colors~=pageBackground] { --tint: color-mix(in srgb, var(--ui-page-bg) 80%, transparent) }
+.shell[data-colors~=pageBackground] {
+  --tint: color-mix(in srgb, var(--ui-page-bg) 80%, transparent);
+  --shade: var(--ui-page-bg) 75%;
+  --glass-opacity: 90%;
+}
 .shell :focus-visible { outline: 2px solid currentColor; outline-offset: 3px }
 .shell svg { pointer-events: none; flex: none }
 
 /* The rail spans the brand and Theme columns. The toolbar becomes a popover on phones. */
 header {
+  color: var(--header-text, var(--ui-primary-text));
+  --control-accent: var(--header-accent, var(--ui-accent));
   position: relative;
   z-index: 2;
   flex: none;
@@ -119,11 +126,11 @@ header::before {
 .brand {
   grid-area: 1 / 1;
   padding-left: 16px;
-  color: var(--ui-accent);
+  color: var(--control-accent);
   text-decoration: none;
   font-size: 1.2em;
   font-weight: 700;
-  text-shadow: 0 0 14px var(--ui-accent);
+  text-shadow: 0 0 14px var(--control-accent);
 }
 .toolbar { display: contents }
 .theme { grid-area: 1 / 2; padding: 7px 10px }
@@ -137,7 +144,7 @@ header::before {
 }
 .theme select { padding-right: 1em; min-width: 6em; color-scheme: dark }
 .toolbar option, .color-panel select { color-scheme: light; color: #182c31; background: white }
-.small { min-width: 42px; padding: 0; color: var(--ui-accent); font-weight: 600 }
+.small { min-width: 42px; padding: 0; color: var(--control-accent); font-weight: 600 }
 .appearance-toggle, .mobile-status { display: none }
 .color-controls { position: relative }
 .color-controls summary { list-style: none; padding: .5em }
@@ -179,22 +186,29 @@ header::before {
   border-radius: 26px;
   box-shadow: var(--glass-shadow);
 }
-.welcome, .assistant { --surface: var(--ui-message-bg) }
-.user { --surface: var(--ui-user-message-bg) }
+.welcome, .assistant {
+  --surface: var(--ui-message-bg);
+  color: var(--assistant-text, var(--ui-primary-text));
+}
+.user { --surface: var(--ui-user-message-bg); color: var(--user-text, var(--ui-primary-text)) }
 .composer { --surface: var(--ui-composer-bg) }
 @supports (backdrop-filter: blur(1px)) {
   .welcome, .message, .composer {
     backdrop-filter: blur(4px);
     background: radial-gradient(ellipse at bottom left, var(--glow), transparent 35%),
                 radial-gradient(ellipse at top right, #78ffff29, transparent 30%),
-                color-mix(in srgb, var(--surface) 66%, transparent);
+                color-mix(in srgb, var(--surface) var(--glass-opacity, 66%), transparent);
   }
-  [data-colors~=messageBackground] :is(.assistant, .welcome),
-  [data-colors~=userMessageBackground] .user,
-  [data-colors~=composerBackground] .composer { background: var(--surface) }
+}
+[data-colors~=messageBackground] :is(.assistant, .welcome),
+[data-colors~=userMessageBackground] .user,
+[data-colors~=composerBackground] .composer {
+  background: var(--surface);
+  text-shadow: none;
+  --turn-color: currentColor;
 }
 .welcome { max-width: 32em; margin: 8dvh auto 0; padding: 1.2em; text-align: center }
-.welcome p, .typing, .speech-controls [role=status] { color: var(--ui-muted-text) }
+.welcome p, .typing, .speech-controls [role=status] { color: var(--assistant-muted, var(--ui-muted-text)) }
 .suggestions { display: grid; gap: 12px; margin-top: 1.4em }
 .suggestions button { display: flex; justify-content: space-between; gap: 8px; text-align: left; padding: .65em; font-size: .9em }
 .message {
@@ -244,7 +258,7 @@ header::before {
 @keyframes pulse { 50% { opacity: .3 } }
 .turn-status { display: block; margin-top: 6px; font-size: .82em; user-select: none }
 .stale { border-style: dashed; opacity: .8 }
-.turn-status, .stale .content { color: #ffd5ae }
+.turn-status, .stale .content { color: var(--turn-color, #ffd5ae) }
 
 .content p { margin: 0 0 .85em }
 .content > :first-child { margin-top: 0 }
@@ -263,7 +277,7 @@ header::before {
 .content table { display: block; overflow-x: auto; border-collapse: collapse; overflow-wrap: normal }
 .content th, .content td { border: 1px solid #8888; padding: 6px 9px; text-align: left }
 .content th { background: #8882 }
-.content a { color: var(--ui-accent); text-underline-offset: 2px }
+.content a, .welcome .mark { color: var(--assistant-accent, var(--ui-accent)); text-underline-offset: 2px }
 .content img { max-width: 100% }
 
 .speech-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px }
@@ -301,6 +315,10 @@ footer {
   line-height: 1.35;
 }
 .status-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px }
+[data-colors~=pageBackground] :is(.status-row, .footnote, footer > p:not(.error)) {
+  background: var(--ui-page-bg);
+  text-shadow: none;
+}
 .status-item, footer > p { overflow-wrap: anywhere; min-width: 0 }
 .dictation-status, footer > p { text-align: center }
 .dictation-status:not(.is-active) { display: none }

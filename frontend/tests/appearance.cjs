@@ -1,0 +1,140 @@
+// Run against the local Vite build with Playwright available on NODE_PATH.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+function contrast(foreground, background) {
+  function luminance(rgb) {
+    const [r, g, b] = rgb.map(n => n / 255)
+      .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+    return .2126 * r + .7152 * g + .0722 * b;
+  }
+  const a = luminance(foreground), b = luminance(background);
+  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+}
+
+async function checkAppearance(page) {
+  const style = (selector, property) => page.locator(selector).evaluate(
+    (element, key) => getComputedStyle(element)[key], property);
+  const background = selector => style(selector, 'backgroundColor');
+  async function readable(selector) {
+    // Sample the composited backdrop, including translucent glass and artwork.
+    const image = await page.locator(selector).screenshot({
+      style: '* { -webkit-text-fill-color: transparent !important; text-shadow: none !important }',
+    });
+    const [text, fill] = await page.locator(selector).evaluate(async (element, png) => {
+      const bitmap = await createImageBitmap(await (await fetch(png)).blob());
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(bitmap, Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1, 0, 0, 1, 1);
+      ctx.fillStyle = getComputedStyle(element).color;
+      ctx.fillRect(1, 0, 1, 1);
+      return [1, 0].map(x => Array.from(ctx.getImageData(x, 0, 1, 1).data));
+    }, 'data:image/png;base64,' + image.toString('base64'));
+    assert(contrast(text, fill) >= 4.5, `${selector}: ${text} on ${fill}`);
+  }
+  async function change(target, color) {
+    await page.getByLabel('Color target').selectOption(target);
+    await page.getByLabel('Color value').fill(color);
+  }
+  const reset = page.getByRole('button', { name: 'Reset appearance' });
+  await page.locator('summary').click();
+  const forest = await style('.shell', 'backgroundImage');
+  await change('pageBackground', '#ffffff');
+  assert.notEqual(await style('.shell', 'backgroundImage'), forest);
+  for (const selector of ['.status-row', '.footnote']) {
+    assert.equal(await background(selector), 'rgb(255, 255, 255)');
+    assert.equal(await style(selector, 'textShadow'), 'none');
+    await readable(selector);
+  }
+  await readable('.welcome p');
+  await reset.click();
+  assert.equal(await style('.shell', 'backgroundImage'), forest);
+
+  const draft = page.getByRole('textbox', { name: 'Message' });
+  await draft.fill('Hi. Tell me a fun fact about ants in 21 words.');
+  await draft.press('Enter');
+  await page.locator('.assistant p').waitFor();
+  const glass = () => Promise.all(['.assistant', '.user', '.composer'].map(
+    selector => style(selector, 'backgroundImage')));
+  const original = await glass();
+  assert(original.every(fill => fill.includes('gradient')));
+  const userFill = await background('.user');
+  for (const [color, rgb] of [['#ffffff', 'rgb(255, 255, 255)'], ['#aaddff', 'rgb(170, 221, 255)']]) {
+    await change('messageBackground', color);
+    assert.equal(await background('.assistant'), rgb);
+    assert.equal(await style('.assistant p', 'textShadow'), 'none');
+    assert.equal(await background('.user'), userFill);
+    await readable('.assistant p');
+    await readable('.user .content');
+    await readable('.theme');
+  }
+  await change('userMessageBackground', '#fdfafa');
+  await change('composerBackground', '#123456');
+  assert.equal(await background('.user'), 'rgb(253, 250, 250)');
+  assert.equal(await background('.composer'), 'rgb(18, 52, 86)');
+  await readable('.user .content');
+  assert.deepEqual(await glass(), ['none', 'none', 'none']);
+  await reset.click();
+  assert.deepEqual(await glass(), original);
+  await page.locator('summary').click();
+}
+
+async function checkDraft(page) {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const draft = page.locator('textarea');
+  await draft.fill('Long dictated words '.repeat(60));
+  const initial = await draft.evaluate(e => parseFloat(e.style.height));
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  for (let i = 0; i < 3; i++) await page.getByLabel('Increase text size').click();
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  const measured = await draft.evaluate(e => parseFloat(e.style.height));
+  assert(measured > initial);
+  // Change only the available field width. No window resize or input event.
+  await page.locator('.composer-field').evaluate(e => e.style.maxWidth = '155px');
+  await page.waitForFunction(previous => parseFloat(document.querySelector('textarea').style.height) > previous, measured);
+  const metrics = await draft.evaluate(e => {
+    const preview = document.querySelector('.composer-preview');
+    return {
+      scale: getComputedStyle(document.documentElement).getPropertyValue('--scale'),
+      height: e.clientHeight, width: e.clientWidth, content: e.scrollHeight,
+      previewHeight: preview.clientHeight, previewWidth: preview.clientWidth, previewContent: preview.scrollHeight,
+    };
+  });
+  assert.equal(metrics.scale, '1.3');
+  assert.equal(metrics.height, 256);
+  assert(metrics.content > metrics.height);
+  assert.equal(metrics.previewHeight, metrics.height);
+  assert.equal(metrics.previewWidth, metrics.width);
+  assert.equal(metrics.previewContent, metrics.content);
+  await draft.evaluate(e => { e.scrollTop = 90; });
+  await page.waitForFunction(() => document.querySelector('.composer-preview-content').style.transform === 'translateY(-90px)');
+}
+
+async function run() {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light', serviceWorkers: 'block' });
+    page.setDefaultTimeout(4000);
+    const origin = 'http://127.0.0.1:5189';
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin && (url.pathname === '/' || /^\/assets\/[\w.-]+$/.test(url.pathname))) {
+        return route.fulfill({ path: path.join(__dirname, '../dist', url.pathname === '/' ? 'index.html' : url.pathname) });
+      }
+      if (url.pathname === '/api/session') return route.fulfill({ json: {} });
+      if (url.pathname === '/api/chat') {
+        const delta = 'Ants can carry up to fifty times their own body weight and communicate using chemical trails to coordinate massive underground colonies.';
+        return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ delta })}\n\ndata: [DONE]\n\n` });
+      }
+      return route.abort();
+    });
+    await page.addInitScript(() => sessionStorage.setItem('chat-token', 'test-session-token'));
+    await page.goto(origin);
+    await checkAppearance(page);
+    await checkDraft(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -181,6 +181,20 @@ export default function App() {
       if (override) document.documentElement.style.setProperty(variable, override);
       else document.documentElement.style.removeProperty(variable);
     }
+    // A shared foreground can be readable on one card and invisible on another.
+    // Keep local fallbacks out of the saved preferences and tool results.
+    const colors = preferences(theme, scale).colors;
+    function foreground(variable: string, requested: string, background: string) {
+      const style = document.documentElement.style;
+      if (contrastRatio(requested, background) >= 4.5) style.removeProperty(variable);
+      else style.setProperty(variable, contrastRatio('#000000', background) >= 4.5 ? '#000000' : '#ffffff');
+    }
+    foreground('--header-text', colors.primaryText, colors.headerBackground);
+    foreground('--header-accent', colors.accent, colors.headerBackground);
+    foreground('--user-text', colors.primaryText, colors.userMessageBackground);
+    foreground('--assistant-text', colors.primaryText, colors.messageBackground);
+    foreground('--assistant-muted', colors.mutedText, colors.messageBackground);
+    foreground('--assistant-accent', colors.accent, colors.messageBackground);
     localStorage.setItem('theme', theme);
     localStorage.setItem('scale', String(scale));
     localStorage.setItem('ui-colors', JSON.stringify(colorOverrides));

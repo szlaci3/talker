@@ -382,7 +382,7 @@ describe('chat cancellation and recovery', () => {
     await waitFor(() => {
       expect(parseFloat(textarea.style.height)).toBe(textarea.scrollHeight);
       expect(textarea.style.overflowY).toBe('auto');
-      expect(textarea.scrollTop).toBeGreaterThan(0);
+      expect(textarea.scrollTop + textarea.clientHeight).toBeGreaterThanOrEqual(textarea.scrollHeight);
       expect(document.querySelector('.composer-preview-content')).toHaveStyle({ transform: `translateY(-${textarea.scrollTop}px)` });
     });
     fireEvent.scroll(textarea, { target: { scrollTop: 32 } });
