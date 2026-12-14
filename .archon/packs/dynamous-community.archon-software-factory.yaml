@@ -1,0 +1,4 @@
+settings:
+  land_gate: policy
+  land_policy: .archon/landing.md
+  validate_command: npm --prefix frontend test && npm --prefix frontend run test:functions && npm --prefix frontend run build
