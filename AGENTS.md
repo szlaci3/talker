@@ -46,3 +46,14 @@ These documents govern the repository family; the project brief governs applicat
 - Run available builds, tests, and local smoke checks when changes are permitted. Never fabricate results or claim mocked checks verify real providers, microphone behavior, or native WebMCP.
 - Report discrepancies between the repository and architecture instead of silently changing agreed decisions.
 - After successful handoff integration, remind the user to remove the temporary `talker-handoff/` directory. Do not commit or automatically delete it.
+
+## Archon workers on Windows
+
+Use archon.exe explicitly for every CLI call. Bare archon can open a Windows
+file chooser. Use native Windows, Git for Windows Bash, Bun and the existing
+Codex login. No software installs or upgrades, WSL, paid APIs, permission
+expansion, live provider calls, secrets, hosting changes or Vanilla edits.
+Reuse existing local dependencies. Report blockers to the orchestrator.
+For factory work use the assigned isolated branch and the pack's commit,
+publication and landing stages. Never push directly to main or bypass checks.
+The dream forest assignment authorizes its PR and verified squash merge only.
