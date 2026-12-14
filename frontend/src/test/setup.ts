@@ -14,3 +14,12 @@ afterEach(() => {
   sessionStorage.clear();
   localStorage.clear();
 });
+
+// jsdom has no layout engine. Exercise real field resizing in Chromium.
+Object.defineProperty(window, 'ResizeObserver', {
+  configurable: true,
+  value: class {
+    observe() {}
+    disconnect() {}
+  },
+});

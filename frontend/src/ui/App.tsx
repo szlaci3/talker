@@ -173,7 +173,7 @@ export default function App() {
     if (liveSilenceTimer.current !== null) window.clearInterval(liveSilenceTimer.current);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.setProperty('--scale', String(scale));
     for (const [target, variable] of Object.entries(COLOR_CSS_VARIABLES)) {
@@ -203,24 +203,44 @@ export default function App() {
     if (chat) chat.scrollTop = chat.scrollHeight;
   }, [messages]);
   useEffect(() => { latestInput.current = input; }, [input]);
-  useLayoutEffect(() => {
+  const syncPreview = useCallback(() => {
+    const preview = composerPreview.current;
     const textarea = composerTextarea.current;
-    const field = composerField.current;
-    if (!textarea || !field) return;
+    if (preview && textarea) preview.style.transform = `translateY(-${textarea.scrollTop}px)`;
+  }, []);
+
+  const measureDraft = useCallback(() => {
+    const textarea = composerTextarea.current;
+    if (!textarea) return;
     const selectionAtEnd = textarea.selectionStart === textarea.value.length && textarea.selectionEnd === textarea.value.length;
     const previousScrollTop = textarea.scrollTop;
-    const maxHeight = Math.max(44, Math.min(320, window.innerHeight * 0.4));
-    textarea.style.height = 'auto';
-    const desiredHeight = Math.max(44, Math.min(textarea.scrollHeight, maxHeight));
-    textarea.style.height = `${desiredHeight}px`;
-    field.style.height = `${desiredHeight}px`;
-    textarea.style.overflowY = textarea.scrollHeight > desiredHeight ? 'auto' : 'hidden';
+    textarea.style.height = '0px';
+    textarea.style.height = textarea.scrollHeight + 'px';
+    textarea.style.overflowY = textarea.scrollHeight > textarea.clientHeight ? 'auto' : 'hidden';
     if (dictationActive || selectionAtEnd) {
       if (dictationActive) textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       textarea.scrollTop = textarea.scrollHeight;
     } else textarea.scrollTop = previousScrollTop;
-    if (composerPreview.current) composerPreview.current.style.transform = `translateY(-${textarea.scrollTop}px)`;
-  }, [input, dictationActive, correction]);
+    syncPreview();
+  }, [dictationActive, syncPreview]);
+
+  useLayoutEffect(measureDraft, [measureDraft, input, correction, scale, token]);
+  useLayoutEffect(() => {
+    const field = composerField.current;
+    if (!field) return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth === width) return;
+      width = field.clientWidth;
+      measureDraft();
+    });
+    observer.observe(field);
+    window.addEventListener('resize', measureDraft);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measureDraft);
+    };
+  }, [measureDraft, token]);
 
   const applyUiAction = useCallback((action: UiAction) => {
     if (action.type === 'set_theme') setTheme(action.theme);
@@ -733,7 +753,7 @@ export default function App() {
     </main>;
   }
 
-  return <main className="shell" onClickCapture={event => {
+  return <main className="shell" data-colors={Object.keys(colorOverrides).join(' ')} onClickCapture={event => {
     if (dialog.current && !(event.target instanceof Element && event.target.closest('.composer .dialog'))) stopDialog();
     if (!liveActiveRef.current) return;
     const target = event.target;
@@ -741,17 +761,17 @@ export default function App() {
     stopLive(Boolean(target instanceof Element && target.closest('.speech-controls')));
   }}>
     <header>
-      <a className="brand" href="/">✳ <span>Chat</span></a>
+      <a className="brand" href="/"><span aria-hidden="true">✳</span> <span>Chat</span></a>
       <button type="button" className="appearance-toggle" aria-expanded={appearanceOpen} aria-controls="appearance-toolbar" onClick={() => setAppearanceOpen(open => !open)}>
         Appearance
       </button>
       <div id="appearance-toolbar" className={'toolbar' + (appearanceOpen ? ' is-open' : '')}>
-        <label>Theme <select value={theme} onChange={e => applyUiAction({ type: 'set_theme', theme: e.target.value as Theme })}>
+        <label className="theme">Theme <select value={theme} onChange={e => applyUiAction({ type: 'set_theme', theme: e.target.value as Theme })}>
           <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
         </select></label>
-        <label>Text <button type="button" className="small" aria-label="Decrease text size" onClick={() => applyUiAction({ type: 'set_font_scale', scale: Math.max(.85, scale - .1) })}>−</button>
+        <div className="text-size">Text <button type="button" className="small" aria-label="Decrease text size" onClick={() => applyUiAction({ type: 'set_font_scale', scale: Math.max(.85, scale - .1) })}>−</button>
           <button type="button" className="small" aria-label="Increase text size" onClick={() => applyUiAction({ type: 'set_font_scale', scale: Math.min(1.3, scale + .1) })}>+</button>
-        </label>
+        </div>
         <details className="color-controls">
           <summary>Colors</summary>
           <div className="color-panel">
@@ -777,7 +797,10 @@ export default function App() {
         )}</div>
       </div> : messages.map((m, index) =>
         <article className={'message ' + m.role + (m.status === 'error' ? ' stale' : '')} key={m.id}>
-          <div className="avatar">{m.role === 'user' ? 'Y' : '✳'}</div>
+          <div className="avatar" aria-hidden="true">{m.role === 'user' ? 'Y' :
+            <svg viewBox="0 0 32 32" fill="currentColor">
+              <path d="M11 10Q12 20 21 21Q12 22 11 31Q10 22 1 21Q10 20 11 10M23 1Q24 9 31 10Q24 11 23 19Q22 11 15 10Q22 9 23 1M9 2L10 6L14 7L10 8L9 12L8 8L4 7L8 6Z" />
+            </svg>}</div>
           <div className="content">
             {m.role === 'assistant' && m.content
               ? <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{m.content}</ReactMarkdown>
@@ -810,23 +833,29 @@ export default function App() {
         </div>
         <div className={'status-item dictation-status' + (listenerStatus ? ' is-active' : '')} role="status">{listenerStatus}</div>
         <div className="status-item webmcp-status" role="status" aria-label={webmcp}>
-          <span className="desktop-status">{webmcp}</span>
+          <span aria-hidden="true" className="info">i</span><span className="desktop-status">{webmcp}</span>
           <span className="mobile-status" aria-hidden="true">{webmcp === WEBMCP_FALLBACK ? 'No WebMCP' : webmcp}</span>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
       {checkingSession && <p role="status">Checking session…</p>}
       <form className="composer" onSubmit={send}>
+        <svg className="wave" aria-hidden="true" viewBox="0 0 40 40" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+          <path d="M1 17v6M8 11v18M16 2v33M24 5v33M32 11v18M39 17v6" />
+        </svg>
         <div className="composer-field" ref={composerField}>
           <div className="composer-preview" aria-hidden="true"><div className="composer-preview-content" ref={composerPreview}>{draftPreview(input, correction, dictationBase.current.length)}</div></div>
           <textarea ref={composerTextarea} aria-label="Message" placeholder="Message the assistant…" value={input} maxLength={12000}
             onChange={e => setInput(e.target.value)}
-            onScroll={e => { if (composerPreview.current) composerPreview.current.style.transform = `translateY(-${e.currentTarget.scrollTop}px)`; }}
+            onScroll={syncPreview}
             onFocus={() => { void checkSession(); }}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
         </div>
         <button type="button" className="mic" onClick={dictationActive && !liveActive ? stopDictation : startDictation} disabled={!token || liveActive || busy || answerSpeaking} aria-label={micLabel} title={dictationActive && !liveActive ? 'Stop dictation' : 'Start dictation'}>
-          {micLabel}
+          <svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+            <path d="M6 4h20q3 0 3 3v13q0 3-3 3H13l-6 5v-5H6q-3 0-3-3V7q0-3 3-3ZM10 11h12M10 16h12" />
+          </svg>
+          {micLabel === 'Mute' && micLabel}
         </button>
         {/* Hidden pending a decision to remove Live or restore its control; see project-brief.md. */}
         <button hidden type="button" className={'live' + (liveActive ? ' active' : '')} onClick={startLive} disabled={!token || (!liveActive && (dictationActive || busy || answerSpeaking))} aria-label={liveActive ? 'End Live' : 'Start Live'} title={liveActive ? 'End live voice conversation' : 'Start live voice conversation'}>
@@ -836,7 +865,8 @@ export default function App() {
           {dialogActive ? 'End Dialog' : 'Dialog'}
         </button>
         {(busy || answerSpeaking) && <button type="button" className="interrupt" onClick={interruptResponse}>Interrupt</button>}
-        <button type="submit" aria-label={liveActive && input.trim() ? 'Send now' : '↑'} className={liveActive && input.trim() ? 'send-now' : ''} disabled={!input.trim() || busy || checkingSession}>{liveActive && input.trim() ? 'Send now' : '↑'}</button>
+        <button type="submit" aria-label={liveActive && input.trim() ? 'Send now' : '↑'} className={liveActive && input.trim() ? 'send-now' : ''} disabled={!input.trim() || busy || checkingSession}>{liveActive && input.trim() ? 'Send now' :
+          <svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 29V4M8 12l8-8 8 8" /></svg>}</button>
       </form>
       <p className="footnote">Enter to send · Shift + Enter for a new line</p>
     </footer>

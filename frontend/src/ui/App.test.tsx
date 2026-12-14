@@ -372,19 +372,21 @@ describe('chat cancellation and recovery', () => {
     render(<App />);
     const textarea = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
     Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => Math.max(44, Math.ceil(textarea.value.length / 24) * 24) });
+    Object.defineProperty(textarea, 'clientHeight', { get: () => Math.min(120, textarea.scrollHeight) });
     fireEvent.change(textarea, { target: { value: 'First line\nSecond line\nThird line' } });
-    await waitFor(() => expect(document.querySelector('.composer-field')).toHaveStyle({ height: '48px' }));
+    expect(textarea).toHaveStyle({ height: '48px', overflowY: 'hidden' });
 
     fireEvent.change(textarea, { target: { value: '' } });
     await user.click(screen.getByRole('button', { name: 'Mic' }));
     act(() => speechInputMock.instances[0].callbacks.onTranscript({ committed: 'A long dictated sentence '.repeat(36), interim: '', corrected: null }));
-    const maxHeight = Math.min(320, window.innerHeight * 0.4);
     await waitFor(() => {
-      expect(parseFloat((document.querySelector('.composer-field') as HTMLElement).style.height)).toBeCloseTo(maxHeight);
+      expect(parseFloat(textarea.style.height)).toBe(textarea.scrollHeight);
       expect(textarea.style.overflowY).toBe('auto');
       expect(textarea.scrollTop).toBeGreaterThan(0);
       expect(document.querySelector('.composer-preview-content')).toHaveStyle({ transform: `translateY(-${textarea.scrollTop}px)` });
     });
+    fireEvent.scroll(textarea, { target: { scrollTop: 32 } });
+    expect(document.querySelector('.composer-preview-content')).toHaveStyle({ transform: 'translateY(-32px)' });
   });
 
   it('shows corrected words in the draft for five seconds without a separate correction line', async () => {
