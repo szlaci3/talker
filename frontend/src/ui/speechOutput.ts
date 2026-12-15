@@ -15,7 +15,7 @@ export function speechText(markdown: string): string {
     .replace(/```[^\n]*\n?([\s\S]*?)```/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/<[^>]*>/g, ' ')
+    .replace(/`[^`]*`|<[^>]*>/g, match => match.startsWith('`') ? match : ' ')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/^\s*\d+[.)]\s+/gm, '')
@@ -82,6 +82,7 @@ export class SpeechOutput {
   private engine: 'edge' | 'browser' | null = null;
   private readonly browserLeadSegments = 1;
   private startWithBrian = false;
+  private fixedVoice?: { engine: 'edge' | 'browser'; voice?: SpeechSynthesisVoice };
   private hasRetriedConnection = false;
   private retryConnectionPending = false;
   private reconnectPromise: Promise<void> | null = null;
@@ -106,6 +107,8 @@ export class SpeechOutput {
   snapshot(): SpeechSnapshot { return this.state; }
 
   private update(update: Partial<SpeechSnapshot>) {
+    // Keep playback status and retry guidance visible while the catalogue settles.
+    if (this.fixedVoice && update.service && !update.phase) update = { service: update.service };
     this.state = { ...this.state, ...update };
     this.onChange(this.state);
   }
@@ -261,14 +264,17 @@ export class SpeechOutput {
   }
 
   play(messageId: string, markdown: string) {
-    this.playParts(messageId, speechSegments(speechText(markdown)));
+    this.playParts(messageId, speechSegments(speechText(markdown)), 'adaptive');
   }
 
-  playParts(messageId: string, parts: string[]) {
+  playParts(messageId: string, parts: string[], policy: 'single' | 'adaptive' = 'single') {
     if (!parts.length) return;
     this.stop(false);
     this.hasRetriedConnection = false;
     this.startWithBrian = this.voiceReady;
+    if (policy === 'single') {
+      this.fixedVoice = this.voiceReady ? { engine: 'edge' } : { engine: 'browser', voice: this.browserVoice() };
+    }
     this.streaming = false;
     this.textParts = parts;
     this.generation++;
@@ -382,7 +388,8 @@ export class SpeechOutput {
       this.engine = null;
       return;
     }
-    if ((!this.startWithBrian && this.part < this.browserLeadSegments) || (this.prepared && this.prepared.index > this.part)) {
+    if (this.fixedVoice?.engine === 'browser' || (!this.startWithBrian && this.part < this.browserLeadSegments)
+      || (this.prepared && this.prepared.index > this.part)) {
       this.playBrowserPart(generation);
       return;
     }
@@ -398,17 +405,27 @@ export class SpeechOutput {
       if (generation !== this.generation || this.paused || requestId !== this.partRequestId) return;
       this.prepared = null;
       if (result.error || !result.blob) {
-        this.edgeFailed = true;
-        this.clearAudioSource();
         this.voiceReady = false;
-        this.update({ service: 'unavailable', phase: 'speaking-browser', detail: `Brian audio failed${result.error instanceof Error ? ` (${result.error.message})` : ''}. Continuing with the available browser voice.` });
-        this.playBrowserPart(generation);
+        this.failBrian(generation, `Brian audio failed${result.error instanceof Error ? ` (${result.error.message})` : ''}.`);
         if (result.retryable) this.scheduleReconnect();
         return;
       }
       this.playEdgeBlob(result.blob, generation);
       return;
     }
+    this.playBrowserPart(generation);
+  }
+
+  private failBrian(generation: number, reason: string) {
+    if (generation !== this.generation) return;
+    this.edgeFailed = true;
+    this.clearAudioSource();
+    if (this.fixedVoice) {
+      this.voiceReady = false;
+      this.update({ service: 'unavailable', phase: 'error', detail: reason });
+      return;
+    }
+    this.update({ service: 'unavailable', phase: 'speaking-browser', detail: `${reason} Continuing with the available browser voice.` });
     this.playBrowserPart(generation);
   }
 
@@ -424,22 +441,10 @@ export class SpeechOutput {
       this.part++;
       void this.playPart(generation);
     };
-    audio.onerror = () => {
-      if (generation !== this.generation) return;
-      this.edgeFailed = true;
-      this.clearAudioSource();
-      this.update({ service: 'unavailable', phase: 'speaking-browser', detail: 'Brian audio could not play. Continuing with the available browser voice.' });
-      this.playBrowserPart(generation);
-    };
+    audio.onerror = () => this.failBrian(generation, 'Brian audio could not play.');
     audio.src = this.objectUrl;
     this.update({ phase: 'speaking-edge', detail: 'Speaking with Brian.' });
-    void audio.play().catch(() => {
-      if (generation !== this.generation) return;
-      this.edgeFailed = true;
-      this.clearAudioSource();
-      this.update({ service: 'unavailable', phase: 'speaking-browser', detail: 'Audio could not start. Continuing with the available browser voice.' });
-      this.playBrowserPart(generation);
-    });
+    void audio.play().catch(() => this.failBrian(generation, 'Audio could not start.'));
     if (this.part + 1 < this.textParts.length && !this.prepared) {
       const nextPart = this.part + 1;
       this.prepared = { index: nextPart, result: this.requestAudio(this.textParts[nextPart]) };
@@ -454,6 +459,11 @@ export class SpeechOutput {
     if (nextPart < this.textParts.length) this.prepared = { index: nextPart, result: this.requestAudio(this.textParts[nextPart]) };
   }
 
+  private browserVoice() {
+    const voices = this.synth?.getVoices() ?? [];
+    return voices.find(voice => /daniel/i.test(voice.name) && /^en[-_]GB$/i.test(voice.lang)) || voices.find(voice => /daniel/i.test(voice.name));
+  }
+
   private playBrowserPart(generation: number) {
     if (generation !== this.generation || this.paused) return;
     if (!this.synth) {
@@ -461,8 +471,7 @@ export class SpeechOutput {
       return;
     }
     const utterance = this.makeUtterance(this.textParts[this.part]);
-    const voices = this.synth.getVoices();
-    const daniel = voices.find(voice => /daniel/i.test(voice.name) && /^en[-_]GB$/i.test(voice.lang)) || voices.find(voice => /daniel/i.test(voice.name));
+    const daniel = this.fixedVoice ? this.fixedVoice.voice : this.browserVoice();
     if (daniel) utterance.voice = daniel;
     utterance.lang = daniel?.lang || 'en-GB';
     utterance.onend = () => {
@@ -474,7 +483,8 @@ export class SpeechOutput {
     };
     utterance.onerror = event => {
       if (generation !== this.generation) return;
-      this.update({ phase: 'error', detail: `Browser speech failed (${event.error || 'unknown error'}). Press Play to retry.` });
+      const retry = this.fixedVoice ? '' : ' Press Play to retry.';
+      this.update({ phase: 'error', detail: `Browser speech failed (${event.error || 'unknown error'}).${retry}` });
     };
     this.utterance = utterance;
     this.edgeAudioReady = false;
@@ -483,13 +493,14 @@ export class SpeechOutput {
     const extra = this.voiceReady && !this.edgeFailed ? 'Brian will take over at an upcoming segment.'
       : this.state.service === 'connecting' ? 'Brian is connecting; browser speech continues.' : 'Browser speech continues.';
     const failure = this.state.service === 'unavailable' ? `${this.state.detail} ` : '';
-    this.update({ phase: 'speaking-browser', detail: `${failure}Using ${browserName}. ${extra}` });
+    this.update({ phase: 'speaking-browser', detail: this.fixedVoice ? `Using ${browserName}.` : `${failure}Using ${browserName}. ${extra}` });
     this.synth.speak(utterance);
     if (this.part === 0) this.prepareHandoff(generation);
     else this.prepareStreamingNext(generation);
   }
 
   private prepareHandoff(generation: number) {
+    if (this.fixedVoice) return;
     const handoffPart = Math.max(
       this.browserLeadSegments,
       this.part + (this.engine === 'browser' ? 1 : 0),
@@ -589,6 +600,7 @@ export class SpeechOutput {
 
   stop(publish = true) {
     this.generation++;
+    this.fixedVoice = undefined;
     this.cancelConnection();
     this.paused = false;
     this.streaming = false;

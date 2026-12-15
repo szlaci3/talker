@@ -262,7 +262,9 @@ describe('speech output', () => {
     });
     output.playParts('conversation', ['User: One sentence.', 'Agent: Another sentence.']);
     const staleCallback = activeUtterance?.onend;
+    vi.mocked(synth.cancel).mockClear();
     output.stop();
+    expect(synth.cancel).toHaveBeenCalledOnce();
     if (activeUtterance && staleCallback) staleCallback.call(activeUtterance, {} as SpeechSynthesisEvent);
     expect(synth.speak).toHaveBeenCalledTimes(1);
     expect(output.snapshot().messageId).toBeNull();
@@ -308,12 +310,52 @@ describe('playback and automatic reconnect', () => {
       createObjectURL: () => 'blob:brian', revokeObjectURL: vi.fn(),
     });
     outputs.push(output);
-    return { output, audio, spoken, played, finishBrowser: () => spoken.at(-1)?.onend?.({} as SpeechSynthesisEvent) };
+    return { output, audio, synth, spoken, played, finishBrowser: () => spoken.at(-1)?.onend?.({} as SpeechSynthesisEvent) };
   }
 
   afterEach(() => {
     outputs.splice(0).forEach(output => output.dispose());
     vi.useRealTimers();
+  });
+
+  it('keeps the original browser voice for both roles even after Brian becomes ready', async () => {
+    const { output, synth, spoken, played, finishBrowser } = setup(async () => catalogue());
+    const daniel = { name: 'Daniel', lang: 'en-GB' } as SpeechSynthesisVoice;
+    vi.spyOn(synth, 'getVoices').mockReturnValueOnce([daniel]);
+    const lines = ['User: Hi', 'Agent: Hello'];
+    output.playParts('conversation', lines);
+    await waitFor(() => expect(output.snapshot().service).toBe('ready'));
+    expect(output.snapshot().detail).toBe('Using Daniel.');
+    finishBrowser();
+    expect(spoken.map(u => u.text)).toEqual(lines);
+    expect(spoken.map(u => u.voice)).toEqual([daniel, daniel]);
+    finishBrowser();
+    expect(output.snapshot().phase).toBe('ended');
+    expect(played).toHaveLength(0);
+  });
+
+  it('keeps the browser failure visible when the catalogue fails later', async () => {
+    const pending = deferred<Response>();
+    const { output, spoken } = setup(() => pending.promise);
+    output.playParts('conversation', ['User: Hi']);
+    expect(output.snapshot().detail).toContain('browser default');
+    spoken[0].onerror!({ error: 'synthesis-failed' } as SpeechSynthesisErrorEvent);
+    pending.resolve(failure(403));
+    await waitFor(() => expect(output.snapshot().service).toBe('unavailable'));
+    expect(output.snapshot()).toMatchObject({ phase: 'error', detail: 'Browser speech failed (synthesis-failed).' });
+  });
+
+  it('stops a Brian reading on synthesis failure without switching voices', async () => {
+    const { output, audio, spoken } = setup(async (_, init) => {
+      if (!init?.body) return catalogue();
+      return JSON.parse(String(init.body)).text === 'User: Hi' ? mp3() : failure(403);
+    });
+    await output.warmup();
+    output.playParts('conversation', ['User: Hi', 'Agent: Hello']);
+    await waitFor(() => expect(output.snapshot().phase).toBe('speaking-edge'));
+    audio.onended!(new Event('ended'));
+    await waitFor(() => expect(output.snapshot().phase).toBe('error'));
+    expect(spoken).toHaveLength(0);
   });
 
   it('plays each conversation part with Brian through completion and starts over on replay', async () => {
@@ -337,6 +379,7 @@ describe('playback and automatic reconnect', () => {
     await waitFor(() => expect(played).toHaveLength(lines.length + 1));
     expect(requests[lines.length]).toEqual(requests[0]);
     const staleEnd = audio.onended!;
+    vi.mocked(audio.pause).mockClear();
     output.stop();
     expect(audio.pause).toHaveBeenCalled();
     staleEnd.call(audio, new Event('ended'));
@@ -375,17 +418,39 @@ describe('playback and automatic reconnect', () => {
     output.playParts('conversation', ['User: New', 'Agent: Reply']);
     expect(audio.pause).toHaveBeenCalled();
     await waitFor(() => expect(played).toHaveLength(2));
-    const current = output.snapshot();
+    if (result === 'resolve') output.pause();
     if (result === 'resolve') resume.resolve();
     else resume.reject(new Error('Replaced'));
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(output.snapshot()).toBe(current);
+    expect(output.snapshot()).toMatchObject({ messageId: 'conversation', phase: result === 'resolve' ? 'paused' : 'speaking-edge' });
     expect(played).toHaveLength(2);
+  });
+
+  it('ignores a stale Brian end event while playing a two-part individual answer', async () => {
+    const { output, audio, played } = setup(async (_, init) => init?.body ? mp3() : catalogue());
+    await output.warmup();
+    output.playParts('conversation', ['User: Hi', 'Agent: Hello']);
+    await waitFor(() => expect(played).toHaveLength(1));
     const staleEnd = audio.onended!;
-    output.toggle('answer', 'Old');
+    output.toggle('answer', 'word '.repeat(90));
+    await waitFor(() => expect(played).toHaveLength(2));
     staleEnd.call(audio, new Event('ended'));
+    audio.onended!(new Event('ended'));
     await waitFor(() => expect(played).toHaveLength(3));
     expect(output.snapshot()).toMatchObject({ messageId: 'answer', phase: 'speaking-edge' });
+  });
+
+  it('ignores a stale browser end event while playing a two-part individual answer', async () => {
+    const { output, spoken } = setup(async () => failure(403));
+    output.playParts('conversation', ['User: Hi', 'Agent: Hello']);
+    const stale = spoken[0];
+    output.toggle('answer', 'word '.repeat(90));
+    await waitFor(() => expect(output.snapshot().service).toBe('unavailable'));
+    stale.onend!({} as SpeechSynthesisEvent);
+    expect(spoken).toHaveLength(2);
+    spoken[1].onend!({} as SpeechSynthesisEvent);
+    expect(spoken).toHaveLength(3);
+    expect(output.snapshot()).toMatchObject({ messageId: 'answer', phase: 'speaking-browser' });
   });
 
   it('recovers stale Brian once, shares manual clicks, and hands off at the prepared unread segment', async () => {
