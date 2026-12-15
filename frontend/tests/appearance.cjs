@@ -25,7 +25,14 @@ async function checkAppearance(page) {
     const [text, fill] = await page.locator(selector).evaluate(async (element, png) => {
       const bitmap = await createImageBitmap(await (await fetch(png)).blob());
       const ctx = document.createElement('canvas').getContext('2d');
-      ctx.drawImage(bitmap, Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1, 0, 0, 1, 1);
+      // Sample behind the label text, not a nested control such as the Theme select.
+      const range = document.createRange();
+      range.selectNodeContents(element.firstChild);
+      const text = range.getClientRects()[0];
+      const box = element.getBoundingClientRect();
+      const x = Math.floor(text.left - box.left + text.width / 2);
+      const y = Math.floor(text.top - box.top + text.height / 2);
+      ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
       ctx.fillStyle = getComputedStyle(element).color;
       ctx.fillRect(1, 0, 1, 1);
       return [1, 0].map(x => Array.from(ctx.getImageData(x, 0, 1, 1).data));
@@ -44,9 +51,14 @@ async function checkAppearance(page) {
   for (const selector of ['.status-row', '.footnote']) {
     assert.equal(await background(selector), 'rgb(255, 255, 255)');
     assert.equal(await style(selector, 'textShadow'), 'none');
-    await readable(selector);
   }
+  await readable('.speech-service');
+  await readable('.webmcp-status .desktop-status');
+  await readable('.footnote');
   await readable('.welcome p');
+  await change('headerBackground', '#ffffff');
+  assert.equal(await background('header'), 'rgb(255, 255, 255)');
+  await readable('.theme');
   await reset.click();
   assert.equal(await style('.shell', 'backgroundImage'), forest);
 
@@ -65,6 +77,7 @@ async function checkAppearance(page) {
     assert.equal(await style('.assistant p', 'textShadow'), 'none');
     assert.equal(await background('.user'), userFill);
     await readable('.assistant p');
+    await readable('.assistant a');
     await readable('.user .content');
     await readable('.theme');
   }
@@ -96,18 +109,24 @@ async function checkDraft(page) {
     const preview = document.querySelector('.composer-preview');
     return {
       scale: getComputedStyle(document.documentElement).getPropertyValue('--scale'),
-      height: e.clientHeight, width: e.clientWidth, content: e.scrollHeight,
-      previewHeight: preview.clientHeight, previewWidth: preview.clientWidth, previewContent: preview.scrollHeight,
+      field: e.getBoundingClientRect().toJSON(), preview: preview.getBoundingClientRect().toJSON(),
+      content: e.scrollHeight, previewContent: preview.scrollHeight,
     };
   });
   assert.equal(metrics.scale, '1.3');
-  assert.equal(metrics.height, 256);
-  assert(metrics.content > metrics.height);
-  assert.equal(metrics.previewHeight, metrics.height);
-  assert.equal(metrics.previewWidth, metrics.width);
+  assert.equal(metrics.field.height, 256);
+  assert(metrics.content > metrics.field.height);
+  assert.deepEqual(metrics.preview, metrics.field);
   assert.equal(metrics.previewContent, metrics.content);
-  await draft.evaluate(e => { e.scrollTop = 90; });
-  await page.waitForFunction(() => document.querySelector('.composer-preview-content').style.transform === 'translateY(-90px)');
+  const { scrollTop, displacement } = await draft.evaluate(async e => {
+    e.scrollTop = 90;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const origin = e.getBoundingClientRect().top + parseFloat(getComputedStyle(e).paddingTop);
+    const content = document.querySelector('.composer-preview-content').getBoundingClientRect();
+    return { scrollTop: e.scrollTop, displacement: origin - content.top };
+  });
+  assert.equal(scrollTop, 90);
+  assert.equal(displacement, scrollTop);
 }
 
 async function run() {
@@ -123,7 +142,7 @@ async function run() {
       }
       if (url.pathname === '/api/session') return route.fulfill({ json: {} });
       if (url.pathname === '/api/chat') {
-        const delta = 'Ants can carry up to fifty times their own body weight and communicate using chemical trails to coordinate massive underground colonies.';
+        const delta = 'Ants can carry up to fifty times their own body weight and communicate using [chemical trails](#trails) to coordinate massive underground colonies.';
         return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ delta })}\n\ndata: [DONE]\n\n` });
       }
       return route.abort();
