@@ -3,12 +3,13 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
+function luminance(rgb) {
+  const [r, g, b] = rgb.map(n => n / 255)
+    .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+
 function contrast(foreground, background) {
-  function luminance(rgb) {
-    const [r, g, b] = rgb.map(n => n / 255)
-      .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
-    return .2126 * r + .7152 * g + .0722 * b;
-  }
   const a = luminance(foreground), b = luminance(background);
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 }
@@ -41,6 +42,7 @@ async function checkAppearance(page) {
       return [0, 1, 2, 3].map(x => Array.from(ctx.getImageData(x, 0, 1, 1).data));
     }, 'data:image/png;base64,' + image.toString('base64'));
     for (const fill of fills) assert(contrast(text, fill) >= 4.5, `${selector}: ${text} on ${fill}`);
+    return fills;
   }
   async function change(target, color) {
     await page.getByLabel('Color target').selectOption(target);
@@ -66,10 +68,24 @@ async function checkAppearance(page) {
   await reset.click();
   assert.equal(await style('.shell', 'backgroundImage'), forest);
 
+  const theme = page.getByRole('combobox', { name: 'Theme' });
+  await theme.selectOption('light');
+  await page.reload();
+  assert.equal(await theme.inputValue(), 'light');
   const draft = page.getByRole('textbox', { name: 'Message' });
   await draft.fill('Hi. Tell me a fun fact about ants in 21 words.');
   await draft.press('Enter');
   await page.locator('.assistant p').waitFor();
+  await draft.fill('A new draft');
+  for (const selector of ['.theme', '.user .content', '.assistant p', '.composer-preview-content']) {
+    const fills = await readable(selector);
+    assert(fills.every(fill => luminance(fill) > .5), `Expected a light surface behind ${selector}`);
+  }
+  await readable('.assistant a');
+  await page.locator('summary').click();
+  await reset.click();
+  assert.equal(await theme.inputValue(), 'system');
+  assert.equal(await style('.shell', 'backgroundImage'), forest);
   const glass = () => Promise.all(['.assistant', '.user', '.composer'].map(
     selector => style(selector, 'backgroundImage')));
   const original = await glass();

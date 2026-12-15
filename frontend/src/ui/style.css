@@ -12,9 +12,27 @@
   --ui-muted-text: #dcf4f6;
   --ui-composer-text: #f4ffff;
   --ui-accent: #83f9ef;
+  --tint: color-mix(in srgb, var(--ui-page-bg) 10%, transparent);
+  --shade: color-mix(in srgb, var(--ui-page-bg) 48%, transparent);
   --gate-bg: #f7f7f5;
   --gate-text: #292925;
   --gate-accent: #398677;
+}
+
+:root[data-theme=light] {
+  --ui-page-bg: #def3f4;
+  --ui-header-bg: #effbfb;
+  --ui-message-bg: #f7ffff;
+  --ui-user-message-bg: #d7f6f5;
+  --ui-composer-bg: #ffffff;
+  --ui-primary-text: #102e38;
+  --ui-muted-text: #244652;
+  --ui-composer-text: #102e38;
+  --ui-accent: #00494f;
+  --tint: color-mix(in srgb, var(--ui-page-bg) 40%, transparent);
+  --shade: var(--ui-page-bg) 82%;
+  --turn-color: #853715;
+  --glass-opacity: 90%;
 }
 
 :root[data-theme=dark] {
@@ -78,8 +96,6 @@ button:disabled { cursor: default }
   --glow: color-mix(in srgb, var(--ui-accent) 24%, transparent);
   --glass-shadow: inset 0 1px 14px var(--glow), 0 0 22px #36eced24, 0 6px 24px #00152440;
   --type: calc(clamp(17px, 1.4vw, 24px) * var(--scale));
-  --tint: color-mix(in srgb, var(--ui-page-bg) 10%, transparent);
-  --shade: color-mix(in srgb, var(--ui-page-bg) 48%, transparent);
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -230,6 +246,7 @@ header::before {
   letter-spacing: -.02em;
   text-shadow: 0 1px 4px #00182266;
 }
+:root[data-theme=light] :is(.message, footer > p) { text-shadow: none }
 .message + .message { margin-top: 30px }
 .user { position: relative; padding-bottom: 24px }
 @media (min-width: 951px) {
