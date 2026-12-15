@@ -261,13 +261,16 @@ export class SpeechOutput {
   }
 
   play(messageId: string, markdown: string) {
+    this.playParts(messageId, speechSegments(speechText(markdown)));
+  }
+
+  playParts(messageId: string, parts: string[]) {
+    if (!parts.length) return;
     this.stop(false);
     this.hasRetriedConnection = false;
     this.startWithBrian = this.voiceReady;
     this.streaming = false;
-    const visibleText = speechText(markdown);
-    this.textParts = speechSegments(visibleText);
-    if (!this.textParts.length) return;
+    this.textParts = parts;
     this.generation++;
     this.part = 0;
     this.paused = false;
@@ -565,9 +568,14 @@ export class SpeechOutput {
     this.paused = false;
     this.maybeReconnect();
     if (this.engine === 'edge' && this.edgeAudioReady && this.audio?.src) {
-      void this.audio.play().then(() => this.update({ phase: 'speaking-edge', detail: 'Speaking with Brian.' })).catch(() => {
+      const generation = this.generation;
+      void this.audio.play().then(() => {
+        if (generation !== this.generation) return;
+        this.update({ phase: 'speaking-edge', detail: 'Speaking with Brian.' });
+      }).catch(() => {
+        if (generation !== this.generation) return;
         this.engine = null;
-        void this.playPart(this.generation);
+        void this.playPart(generation);
       });
       return;
     }

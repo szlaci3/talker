@@ -260,7 +260,7 @@ describe('speech output', () => {
       makeAudio: () => ({ src: '', play: async () => {}, pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn() } as unknown as HTMLAudioElement),
       makeUtterance: text => ({ text, onend: null, onerror: null } as unknown as SpeechSynthesisUtterance),
     });
-    output.play('answer-2', 'One sentence. Another sentence.');
+    output.playParts('conversation', ['User: One sentence.', 'Agent: Another sentence.']);
     const staleCallback = activeUtterance?.onend;
     output.stop();
     if (activeUtterance && staleCallback) staleCallback.call(activeUtterance, {} as SpeechSynthesisEvent);
@@ -269,7 +269,7 @@ describe('speech output', () => {
   });
 });
 
-describe('one automatic reconnect per playback', () => {
+describe('playback and automatic reconnect', () => {
   const outputs: SpeechOutput[] = [];
   const catalogue = () => new Response(JSON.stringify({ voices: [brian] }));
   const mp3 = () => new Response(new Blob(['mp3']));
@@ -280,8 +280,9 @@ describe('one automatic reconnect per playback', () => {
 
   function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>(done => { resolve = done; });
-    return { promise, resolve };
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
   }
 
   function setup(fetcher: typeof fetch, blockAudio = false) {
@@ -307,12 +308,84 @@ describe('one automatic reconnect per playback', () => {
       createObjectURL: () => 'blob:brian', revokeObjectURL: vi.fn(),
     });
     outputs.push(output);
-    return { output, spoken, played, finishBrowser: () => spoken.at(-1)?.onend?.({} as SpeechSynthesisEvent) };
+    return { output, audio, spoken, played, finishBrowser: () => spoken.at(-1)?.onend?.({} as SpeechSynthesisEvent) };
   }
 
   afterEach(() => {
     outputs.splice(0).forEach(output => output.dispose());
     vi.useRealTimers();
+  });
+
+  it('plays each conversation part with Brian through completion and starts over on replay', async () => {
+    const requests: unknown[] = [];
+    const { output, audio, played } = setup(async (_, init) => {
+      if (!init?.body) return catalogue();
+      requests.push(JSON.parse(String(init.body)));
+      return mp3();
+    });
+    await output.warmup();
+    const lines = ['User: First', 'Agent: Second', 'continued', 'User: Last'];
+    output.playParts('conversation', lines);
+    for (let i = 0; i < lines.length; i++) {
+      await waitFor(() => expect(played).toHaveLength(i + 1));
+      expect(output.snapshot().phase).toBe('speaking-edge');
+      audio.onended!(new Event('ended'));
+    }
+    expect(output.snapshot().phase).toBe('ended');
+    expect(requests).toEqual(lines.map(text => ({ text, voice: PREFERRED_VOICE, rate: 1 })));
+    output.playParts('conversation', lines);
+    await waitFor(() => expect(played).toHaveLength(lines.length + 1));
+    expect(requests[lines.length]).toEqual(requests[0]);
+    const staleEnd = audio.onended!;
+    output.stop();
+    expect(audio.pause).toHaveBeenCalled();
+    staleEnd.call(audio, new Event('ended'));
+    expect(output.snapshot().phase).toBe('idle');
+    expect(played).toHaveLength(lines.length + 1);
+  });
+
+  it('stops pending conversation synthesis before a late result can play', async () => {
+    const pending = deferred<Response>();
+    let signal: AbortSignal | null | undefined;
+    const { output, played } = setup(async (_, init) => {
+      if (!init?.body) return catalogue();
+      signal = init.signal;
+      return pending.promise;
+    });
+    await output.warmup();
+    output.playParts('conversation', ['User: First', 'Agent: Second']);
+    output.stop();
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(mp3());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(played).toEqual([]);
+    expect(output.snapshot().phase).toBe('idle');
+  });
+
+  it.each(['resolve', 'reject'])('ignores a late Resume %s after conversation playback replaces an answer', async result => {
+    const { output, audio, played } = setup(async (_, init) => init?.body ? mp3() : catalogue());
+    await output.warmup();
+    output.play('answer', 'Old');
+    await waitFor(() => expect(played).toHaveLength(1));
+    output.pause();
+    const resume = deferred<void>();
+    vi.mocked(audio.play).mockReturnValueOnce(resume.promise);
+    output.resume();
+    vi.mocked(audio.pause).mockClear();
+    output.playParts('conversation', ['User: New', 'Agent: Reply']);
+    expect(audio.pause).toHaveBeenCalled();
+    await waitFor(() => expect(played).toHaveLength(2));
+    const current = output.snapshot();
+    if (result === 'resolve') resume.resolve();
+    else resume.reject(new Error('Replaced'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(output.snapshot()).toBe(current);
+    expect(played).toHaveLength(2);
+    const staleEnd = audio.onended!;
+    output.toggle('answer', 'Old');
+    staleEnd.call(audio, new Event('ended'));
+    await waitFor(() => expect(played).toHaveLength(3));
+    expect(output.snapshot()).toMatchObject({ messageId: 'answer', phase: 'speaking-edge' });
   });
 
   it('recovers stale Brian once, shares manual clicks, and hands off at the prepared unread segment', async () => {

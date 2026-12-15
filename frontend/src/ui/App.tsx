@@ -2,7 +2,7 @@ import { FormEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { accessibleTextColor, COLOR_CSS_VARIABLES, COLOR_TARGETS, ColorPreferences, ColorTarget, contrastRatio, DEFAULT_COLORS, initialScale, initialTheme, parseColor, readSavedColors, Theme, UI_TOOL_DECLARATIONS, UiAction, validateUiAction } from './uiTools';
-import { SpeechOutput, SpeechSnapshot } from './speechOutput';
+import { SpeechOutput, SpeechSnapshot, speechSegments, speechText } from './speechOutput';
 import { SpeechInput, TranscriptCorrection } from './speechInput';
 import { Dialog } from './dialog';
 import { executeNativeUiTool, WebMCPContext, WebMCPTool } from './webmcp';
@@ -54,6 +54,13 @@ function draftPreview(content: string, correction: TranscriptCorrection | null, 
   if (start < Math.min(dictatedStart, content.length)) return content;
   const end = start + correctedText.length;
   return <>{content.slice(0, start)}<mark className="composer-correction">{correctedText}</mark>{content.slice(end)}</>;
+}
+
+const CONVERSATION_SPEECH_ID = 'conversation';
+
+function conversationLine({ role, content }: Message): string {
+  const text = role === 'user' ? content.trim() : speechText(content);
+  return text ? `${role === 'user' ? 'User' : 'Agent'}: ${text}` : '';
 }
 
 function completedTurns(items: Message[]): Message[] {
@@ -750,6 +757,14 @@ export default function App() {
   }
 
   const answerSpeaking = speech.phase === 'loading' || speech.phase === 'speaking-edge' || speech.phase === 'speaking-browser' || speech.phase === 'paused';
+  const conversationSelected = speech.messageId === CONVERSATION_SPEECH_ID;
+  const reading = conversationSelected && answerSpeaking;
+
+  function toggleConversation() {
+    if (reading) speechOutput.current?.stop();
+    else speechOutput.current?.playParts(CONVERSATION_SPEECH_ID, messages.flatMap(message => speechSegments(conversationLine(message))));
+  }
+
   const micLabel = dictationActive && !liveActive ? 'Mute' : 'Mic';
   const listenerStatus = dialogActive ? dialogStatus : liveCountdown === null ? dictationStatus : `Sending in ${liveCountdown}…`;
 
@@ -843,7 +858,11 @@ export default function App() {
             : speech.service === 'connecting' ? 'Brian voice is connecting.'
               : speech.service === 'unavailable'
                 ? <><span title={speech.detail}>Brian voice unavailable.</span> <button type="button" onClick={() => void speechOutput.current?.reconnect()}>Reconnect</button></>
-                : 'Brian voice connects on playback.'}
+                : 'Brian voice connects on playback.'}{' '}
+          <button type="button" disabled={!reading && !messages.some(conversationLine)} onClick={toggleConversation}>
+            {reading ? 'Stop reading' : 'Read conversation'}
+          </button>
+          {conversationSelected && speech.phase === 'error' && <span> {speech.detail}</span>}
         </div>
         <div className={'status-item dictation-status' + (listenerStatus ? ' is-active' : '')} role="status">{listenerStatus}</div>
         <div className="status-item webmcp-status" role="status" aria-label={webmcp}>
