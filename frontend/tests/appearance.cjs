@@ -22,22 +22,25 @@ async function checkAppearance(page) {
     const image = await page.locator(selector).screenshot({
       style: '* { -webkit-text-fill-color: transparent !important; text-shadow: none !important }',
     });
-    const [text, fill] = await page.locator(selector).evaluate(async (element, png) => {
+    const [text, ...fills] = await page.locator(selector).evaluate(async (element, png) => {
       const bitmap = await createImageBitmap(await (await fetch(png)).blob());
       const ctx = document.createElement('canvas').getContext('2d');
       // Sample behind the label text, not a nested control such as the Theme select.
       const range = document.createRange();
       range.selectNodeContents(element.firstChild);
-      const text = range.getClientRects()[0];
       const box = element.getBoundingClientRect();
-      const x = Math.floor(text.left - box.left + text.width / 2);
+      // The selected native option has no independent text rectangle.
+      const text = range.getClientRects()[0] ?? box;
       const y = Math.floor(text.top - box.top + text.height / 2);
-      ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+      for (const [i, fraction] of [.2, .5, .8].entries()) {
+        const x = Math.floor(text.left - box.left + text.width * fraction);
+        ctx.drawImage(bitmap, x, y, 1, 1, i + 1, 0, 1, 1);
+      }
       ctx.fillStyle = getComputedStyle(element).color;
-      ctx.fillRect(1, 0, 1, 1);
-      return [1, 0].map(x => Array.from(ctx.getImageData(x, 0, 1, 1).data));
+      ctx.fillRect(0, 0, 1, 1);
+      return [0, 1, 2, 3].map(x => Array.from(ctx.getImageData(x, 0, 1, 1).data));
     }, 'data:image/png;base64,' + image.toString('base64'));
-    assert(contrast(text, fill) >= 4.5, `${selector}: ${text} on ${fill}`);
+    for (const fill of fills) assert(contrast(text, fill) >= 4.5, `${selector}: ${text} on ${fill}`);
   }
   async function change(target, color) {
     await page.getByLabel('Color target').selectOption(target);
@@ -59,6 +62,7 @@ async function checkAppearance(page) {
   await change('headerBackground', '#ffffff');
   assert.equal(await background('header'), 'rgb(255, 255, 255)');
   await readable('.theme');
+  await readable('.theme select');
   await reset.click();
   assert.equal(await style('.shell', 'backgroundImage'), forest);
 
@@ -89,7 +93,29 @@ async function checkAppearance(page) {
   assert.deepEqual(await glass(), ['none', 'none', 'none']);
   await reset.click();
   assert.deepEqual(await glass(), original);
+
+  // The previous light theme saved these foregrounds with a light-blue assistant card.
+  await page.setViewportSize({ width: 960, height: 720 });
+  await page.evaluate(() => localStorage.setItem('ui-colors', JSON.stringify({
+    messageBackground: '#aaddff', primaryText: '#292925', mutedText: '#717171',
+    composerText: '#292925', accent: '#357d6f',
+  })));
+  await page.reload();
+  assert.equal(await background('.welcome'), 'rgb(170, 221, 255)');
+  assert.equal(await style('.shell', 'backgroundImage'), forest);
+  await readable('.speech-service');
+  await readable('.webmcp-status .desktop-status');
+
   await page.locator('summary').click();
+  await reset.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  await change('headerBackground', '#757575');
+  assert.equal(await background('header'), 'rgb(117, 117, 117)');
+  await readable('.theme select');
+  await reset.click();
+  await page.locator('summary').click();
+  await page.getByRole('button', { name: 'Appearance' }).click();
 }
 
 async function checkDraft(page) {

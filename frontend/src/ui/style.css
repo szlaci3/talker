@@ -142,7 +142,13 @@ header::before {
   padding: .3em .65em;
   min-height: 44px;
 }
-.theme select { padding-right: 1em; min-width: 6em; color-scheme: dark }
+.theme select {
+  padding-right: 1em;
+  min-width: 6em;
+  color-scheme: dark;
+  color: #f7ffff;
+  background-color: #102b38;
+}
 .toolbar option, .color-panel select { color-scheme: light; color: #182c31; background: white }
 .small { min-width: 42px; padding: 0; color: var(--control-accent); font-weight: 600 }
 .appearance-toggle, .mobile-status { display: none }
@@ -309,17 +315,22 @@ footer {
   margin-inline: auto;
   font-size: calc(clamp(14px, 1.12vw, 19px) * var(--scale));
 }
-.status-row, .footnote, footer > p {
+footer > p {
   color: var(--ui-muted-text);
   text-shadow: 0 1px 5px #000, 0 0 10px #000;
   line-height: 1.35;
 }
-.status-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px }
+.status-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; line-height: 1.35 }
 [data-colors~=pageBackground] :is(.status-row, .footnote, footer > p:not(.error)) {
   background: var(--ui-page-bg);
   text-shadow: none;
 }
 .status-item, footer > p { overflow-wrap: anywhere; min-width: 0 }
+.status-item {
+  color: var(--ui-muted-text);
+  background: var(--ui-page-bg);
+  box-shadow: 0 0 8px 3px var(--ui-page-bg);
+}
 .dictation-status, footer > p { text-align: center }
 .dictation-status:not(.is-active) { display: none }
 .webmcp-status { text-align: right }
@@ -439,7 +450,6 @@ footer .error { color: #ffddc6; background: #49232a; border-radius: 10px; paddin
     grid-template-columns: 1fr auto;
     gap: 6px 10px;
     margin-bottom: 8px;
-    text-shadow: 0 1px 3px #000, 0 0 8px #000, 0 0 16px #000;
   }
   .dictation-status { grid-area: 2 / 1 / 3 / -1 }
   .composer { gap: 6px; padding: 9px; border-radius: 20px; justify-content: flex-end }
