@@ -6,6 +6,8 @@ Updated: 2026-10-10. Status: Talker milestone 1 is deployed; user reports succes
 
 ## User requirements
 
+- Use the supplied Dream Forest artwork and bottom-aligned turquoise glass cards for authenticated chat. Keep System as the initial theme and preserve appearance controls and the separate invitation screen.
+
 - Morning startup (2026-10-18): an expired session must prompt for the invitation before a text-chat request can wait for Render. Preserve the question through reauthentication. Check expiry on load/tab resume and validate the session through the configured access service before Send. This fixes Talker's deployed split access/chat routing. The informal before/after Dialog timing is sufficient; no controlled benchmark is required.
 
 - Antigravity migration (2026-10-17): move Talker's Antigravity mediator, streamed answer delivery, conversation/tool state and safeguards to Netlify so text chat and appearance requests do not depend on Render wakeup. Preserve the provider and behavior; keep Brian/edge-tts on Render. The implementation uses a bounded Netlify background worker and built-in Blobs with atomic counters/state. On 2026-10-18 the user confirmed Netlify activation and passing manual tests. The user elected to skip deployed rate-limit verification; safeguards remain enabled. Prolonged voice-session renewal is the user's next check. Render legacy-chat retirement was not separately confirmed; see [Antigravity setup](serverless-antigravity.md).

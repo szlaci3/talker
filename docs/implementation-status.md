@@ -1,5 +1,7 @@
 # Implementation status
 
+- Dream Forest is specific to Talker. The authenticated shell and controls share one stylesheet in frontend/src/ui/style.css. CSS limits draft height while App measures content and aligns the correction preview. On Vanilla adoption, manually reconcile changes to App markup, composer sizing and both former stylesheets, then recheck narrow layouts and dictation scrolling.
+
 - 2026-10-18 Live control disabled: recorded the user's change hiding the Live button, superseding its 2026-10-17 restoration. The Live implementation and behavioral tests remain available pending a decision to restore the control or remove the feature; Dialog and Dictation remain available. Updated the visibility regression title to match its hidden-control assertions. Checks: all 31 App tests, production build and `git diff --check` pass.
 
 - 2026-10-18 Antigravity activated: the user confirms activation on Netlify and passing manual tests, superseding earlier pending activation/hosted feature verification. Individual manual scenarios and retirement of Render's legacy chat routes were not separately itemized. The user elected to skip deployed rate-limit verification; server-side model-request caps and Netlify platform controls remain implemented and enabled by configuration, with production enforcement unverified. Prolonged voice-session renewal remains pending and is the user's next manual check. Informal before/after Dialog timing is accepted as sufficient.
