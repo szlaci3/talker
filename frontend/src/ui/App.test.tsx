@@ -15,7 +15,7 @@ vi.mock('./dialog', () => ({ Dialog: class {
 } }));
 
 const speechInputMock = vi.hoisted(() => ({ instances: [] as Array<{ callbacks: { onTranscript: (update: TranscriptUpdate) => void; onStatus: (status: string) => void; onSpeechStarted?: () => void; onSpeechEnded?: (elapsed?: number) => void }; stopped: boolean }> }));
-const speechOutputMock = vi.hoisted(() => ({ instances: [] as Array<{ phase: string; messageId: string | null; plays: Array<[string, string]>; toggles: Array<[string, string]>; streamed: string[]; stops: number; warmups: number; disposed: boolean }> }));
+const speechOutputMock = vi.hoisted(() => ({ instances: [] as Array<{ runs: string[][]; publish(phase: string, detail?: string): void; phase: string; messageId: string | null; plays: Array<[string, string]>; toggles: Array<[string, string]>; streamed: string[]; stops: number; warmups: number; disposed: boolean }> }));
 vi.mock('./speechInput', () => ({ SpeechInput: class {
   readonly callbacks: typeof speechInputMock.instances[number]['callbacks'];
   stopped = false;
@@ -27,7 +27,17 @@ vi.mock('./speechInput', () => ({ SpeechInput: class {
   stop() { this.stopped = true; }
   resetTranscript() { this.callbacks.onTranscript({ committed: '', interim: '', corrected: null }); }
 } }));
-vi.mock('./speechOutput', () => ({ SpeechOutput: class {
+vi.mock('./speechOutput', async importOriginal => ({ ...await importOriginal<typeof import('./speechOutput')>(), SpeechOutput: class {
+  runs: string[][] = [];
+  publish(phase: string, detail = '') {
+    this.phase = phase;
+    this.onSnapshot({ ...this.snapshot(), detail });
+  }
+  playParts(messageId: string, parts: string[]) {
+    this.messageId = messageId;
+    this.runs.push(parts);
+    this.publish('loading');
+  }
   phase = 'idle';
   messageId: string | null = null;
   plays: Array<[string, string]> = [];
@@ -230,6 +240,82 @@ describe('chat cancellation and recovery', () => {
     sessionStorage.setItem('chat-token', 'test-session-token');
     sessionCheck = vi.fn(async () => new Response('{}', { status: 200 }));
     fetchMock = mockApi(sessionCheck);
+  });
+
+  it('reads a fixed snapshot and keeps the same keyboard control through loading, stop, completion and error', async () => {
+    let reply!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { reply = resolve; }));
+    const user = userEvent.setup();
+    render(<App />);
+    const output = speechOutputMock.instances[0];
+    const button = screen.getByRole('button', { name: 'Read conversation' });
+    expect(button).toBeDisabled();
+    const textbox = screen.getByLabelText('Message');
+    await user.type(textbox, 'Explain *this*');
+    fireEvent.submit(textbox.closest('form')!);
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.tab({ shift: true });
+    expect(button).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(button).toHaveAccessibleName('Stop reading');
+    expect(button).toHaveFocus();
+    act(() => output.publish('speaking-browser', 'Using Microsoft Daniel.'));
+    expect(screen.getByText('Using Microsoft Daniel.')).toBeInTheDocument();
+    expect(button).toHaveAccessibleName('Stop reading');
+    reply(eventStream({ delta: '`<button>`' }));
+    await screen.findByText('<button>');
+    expect(output.runs).toEqual([['User: Explain *this*']]);
+    const stops = output.stops;
+    await user.keyboard(' ');
+    expect(output.stops).toBe(stops + 1);
+    expect(button).toHaveFocus();
+    expect(button).toHaveAccessibleName('Read conversation');
+    await user.click(button);
+    expect(output.runs[1]).toEqual(['User: Explain *this*', 'Agent: <button>']);
+    act(() => output.publish('speaking-edge', 'Speaking with Brian.'));
+    expect(screen.getByText('Speaking with Brian.')).toBeInTheDocument();
+    act(() => output.publish('ended'));
+    expect(button).toHaveAccessibleName('Read conversation');
+    await user.click(button);
+    act(() => output.publish('error', 'Speech failed'));
+    expect(button).toHaveAccessibleName('Read conversation');
+    expect(screen.getByText('Speech failed Select Read conversation to retry.')).toBeInTheDocument();
+  });
+
+  it('reads visible Dialog turns in order and shares playback with individual answers, Dialog and Live', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const button = screen.getByRole('button', { name: 'Read conversation' });
+    const output = speechOutputMock.instances[0];
+    await user.type(screen.getByLabelText('Message'), 'unsent');
+    await user.click(screen.getByLabelText('Start Dialog'));
+    const dialog = dialogMock.latest!;
+    const long = 'word '.repeat(100).trim();
+    act(() => {
+      dialog.callbacks.onTurn({ userId: 'u1', assistantId: 'a1', input: '<literal>', output: '# **Heading** ' + long, status: 'complete' });
+      dialog.callbacks.onTurn({ userId: 'u2', assistantId: 'a2', input: 'Next', output: 'Partial', status: 'interrupted' });
+      dialog.callbacks.onTurn({ userId: 'u3', assistantId: 'a3', input: 'Failed', output: 'Visible', status: 'error' });
+      dialog.callbacks.onTurn({ userId: 'u4', assistantId: 'a4', input: 'Last', output: 'Still typing', status: 'pending' });
+    });
+    await user.click(button);
+    expect(dialog.stopped).toBe(true);
+    expect(output.runs[0].every(part => part.length <= 420)).toBe(true);
+    expect(output.runs[0].join(' ')).toBe(`User: <literal> Agent: Heading ${long} User: Next Agent: Partial User: Failed Agent: Visible User: Last Agent: Still typing`);
+    await user.click(screen.getByRole('button', { name: 'Play' }));
+    expect(button).toHaveAccessibleName('Read conversation');
+    await user.click(screen.getByRole('button', { name: 'Pause' }));
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    fireEvent.click(screen.getByLabelText('Start Live'));
+    await user.click(button);
+    expect(speechInputMock.instances[0].stopped).toBe(true);
+    expect(button).toHaveAccessibleName('Stop reading');
+    await user.click(screen.getByLabelText('Start Dialog'));
+    expect(button).toHaveAccessibleName('Read conversation');
+    await user.click(button);
+    await user.click(screen.getByRole('button', { name: 'Interrupt' }));
+    expect(button).toHaveAccessibleName('Read conversation');
+    expect(screen.getByText('Heading')).toBeInTheDocument();
   });
 
   it('shows the three service states together in the status row', async () => {

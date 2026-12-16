@@ -6,6 +6,7 @@ Updated: 2026-10-10. Status: Talker milestone 1 is deployed; user reports succes
 
 ## User requirements
 
+- “Read conversation” reads the current chat in order, announcing “User” or “Agent” before each nonempty message. Keep one voice throughout the reading. Use Brian if ready at the start, otherwise Daniel or the browser default. Identify the voice in the footer and offer a retry if it fails. The button changes to “Stop reading”. Conversation and individual answer playback replace each other. The browser-to-Brian handoff applies only to individual answers.
 - Use the supplied Dream Forest artwork and bottom-aligned turquoise glass cards for authenticated chat. Keep System as the initial theme and preserve appearance controls and the separate invitation screen.
 
 - Morning startup (2026-10-18): an expired session must prompt for the invitation before a text-chat request can wait for Render. Preserve the question through reauthentication. Check expiry on load/tab resume and validate the session through the configured access service before Send. This fixes Talker's deployed split access/chat routing. The informal before/after Dialog timing is sufficient; no controlled benchmark is required.
