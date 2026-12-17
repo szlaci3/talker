@@ -103,6 +103,7 @@ export default function App() {
   const [gatePending, setGatePending] = useState(false);
   const gateRequestPending = useRef(false);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [copyStatus, setCopyStatus] = useState('');
   const [input, setInput] = useState('');
   const [dictationStatus, setDictationStatus] = useState('');
   const [dictationActive, setDictationActive] = useState(false);
@@ -765,6 +766,18 @@ export default function App() {
     else speechOutput.current?.playParts(CONVERSATION_SPEECH_ID, messages.flatMap(message => speechSegments(conversationLine(message))));
   }
 
+  async function copyConversation() {
+    setCopyStatus('');
+    const text = messages.filter(message => message.content.trim())
+      .map(({ role, content }) => `${role === 'user' ? 'User' : 'Agent'}: ${content}`).join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyStatus('Conversation copied.');
+    } catch {
+      setCopyStatus('Could not copy conversation.');
+    }
+  }
+
   const micLabel = dictationActive && !liveActive ? 'Mute' : 'Mic';
   const listenerStatus = dialogActive ? dialogStatus : liveCountdown === null ? dictationStatus : `Sending in ${liveCountdown}…`;
 
@@ -863,6 +876,10 @@ export default function App() {
           <button type="button" disabled={!reading && !messages.some(conversationLine)} onClick={toggleConversation}>
             {reading ? 'Stop reading' : 'Read conversation'}
           </button>
+          {' '}<button type="button" disabled={!messages.some(message => message.content.trim())} onClick={() => void copyConversation()}>
+            Copy conversation
+          </button>
+          <span role="status">{copyStatus}</span>
           {conversationSelected && speech.phase === 'error' && <span> {speech.detail} Select Read conversation to retry.</span>}
         </div>
         <div className={'status-item dictation-status' + (listenerStatus ? ' is-active' : '')} role="status">{listenerStatus}</div>

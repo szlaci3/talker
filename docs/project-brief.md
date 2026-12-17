@@ -6,6 +6,8 @@ Updated: 2026-10-10. Status: Talker milestone 1 is deployed; user reports succes
 
 ## User requirements
 
+- “Copy conversation” copies the current messages in order with User and Agent prefixes, preserving their original formatting. Disable it for an empty chat and confirm successful copying.
+
 - “Read conversation” reads the current chat in order, announcing “User” or “Agent” before each nonempty message. Keep one voice throughout the reading. Use Brian if ready at the start, otherwise Daniel or the browser default. Identify the voice in the footer and offer a retry if it fails. The button changes to “Stop reading”. Conversation and individual answer playback replace each other. The browser-to-Brian handoff applies only to individual answers.
 - Use the supplied Dream Forest artwork and bottom-aligned turquoise glass cards for authenticated chat. Keep System as the initial theme and preserve appearance controls and the separate invitation screen.
 

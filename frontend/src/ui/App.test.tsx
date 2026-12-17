@@ -135,6 +135,29 @@ describe('speech output lifecycle', () => {
 describe('Dialog integration', () => {
   beforeEach(() => { sessionStorage.setItem('chat-token', 'test-session-token'); mockApi(); });
 
+  it('copies the current messages in order and reports clipboard failures', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    render(<App />);
+    const copy = screen.getByRole('button', { name: 'Copy conversation' });
+    expect(copy).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Start Dialog' }));
+    act(() => {
+      const callbacks = dialogMock.latest!.callbacks;
+      callbacks.onTurn({ userId: 'u1', assistantId: 'a1', input: 'Hello', output: '**Hi**\nthere', status: 'complete' });
+      callbacks.onTurn({ userId: 'u2', assistantId: 'a2', input: 'Again', output: '', status: 'pending' });
+    });
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Unsent draft');
+    await user.click(copy);
+    expect(write).toHaveBeenCalledWith('User: Hello\n\nAgent: **Hi**\nthere\n\nUser: Again');
+    expect(screen.getByText('Conversation copied.')).toBeInTheDocument();
+    write.mockRejectedValueOnce(new Error('Denied'));
+    await user.click(copy);
+    expect(screen.getByText('Could not copy conversation.')).toBeInTheDocument();
+    expect(screen.queryByText('Conversation copied.')).not.toBeInTheDocument();
+    write.mockRestore();
+  });
+
   it('hides Live, keeps Dialog available, applies shared tools and ends on another action', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -254,6 +277,8 @@ describe('chat cancellation and recovery', () => {
     await user.type(textbox, 'Explain *this*');
     fireEvent.submit(textbox.closest('form')!);
     await waitFor(() => expect(button).toBeEnabled());
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Copy conversation' })).toHaveFocus();
     await user.tab({ shift: true });
     expect(button).toHaveFocus();
     await user.keyboard('{Enter}');
