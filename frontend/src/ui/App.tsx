@@ -103,6 +103,8 @@ export default function App() {
   const [gatePending, setGatePending] = useState(false);
   const gateRequestPending = useRef(false);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [copyStatus, setCopyStatus] = useState('');
+  const copyTimer = useRef<number | undefined>(undefined);
   const [input, setInput] = useState('');
   const [dictationStatus, setDictationStatus] = useState('');
   const [dictationActive, setDictationActive] = useState(false);
@@ -177,6 +179,7 @@ export default function App() {
     dialog.current = null;
     speechInput.current?.stop();
     window.clearTimeout(correctionTimer.current);
+    window.clearTimeout(copyTimer.current);
     if (liveSilenceTimer.current !== null) window.clearInterval(liveSilenceTimer.current);
   }, []);
 
@@ -765,6 +768,25 @@ export default function App() {
     else speechOutput.current?.playParts(CONVERSATION_SPEECH_ID, messages.flatMap(message => speechSegments(conversationLine(message))));
   }
 
+  const copyableMessages = messages.filter(message => message.content.trim());
+
+  async function copyConversation() {
+    const text = copyableMessages.map(({ role, content }) =>
+      `${role === 'user' ? 'User' : 'Agent'}: ${content}`
+    ).join('\n\n');
+
+    setCopyStatus('');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyStatus('Conversation copied.');
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopyStatus(''), 2000);
+    } catch {
+      window.clearTimeout(copyTimer.current);
+      setCopyStatus('Could not copy conversation.');
+    }
+  }
+
   const micLabel = dictationActive && !liveActive ? 'Mute' : 'Mic';
   const listenerStatus = dialogActive ? dialogStatus : liveCountdown === null ? dictationStatus : `Sending in ${liveCountdown}…`;
 
@@ -860,10 +882,14 @@ export default function App() {
               : speech.service === 'unavailable'
                 ? <><span title={speech.detail}>Brian voice unavailable.</span> <button type="button" onClick={() => void speechOutput.current?.reconnect()}>Reconnect</button></>
                 : 'Brian voice connects on playback.'}{' '}
+          <button type="button" disabled={!copyableMessages.length} onClick={copyConversation}>
+            Copy conversation
+          </button>{' '}
           <button type="button" disabled={!reading && !messages.some(conversationLine)} onClick={toggleConversation}>
             {reading ? 'Stop reading' : 'Read conversation'}
           </button>
           {conversationSelected && speech.phase === 'error' && <span> {speech.detail} Select Read conversation to retry.</span>}
+          <span>{copyStatus && ` ${copyStatus}`}</span>
         </div>
         <div className={'status-item dictation-status' + (listenerStatus ? ' is-active' : '')} role="status">{listenerStatus}</div>
         <div className="status-item webmcp-status" role="status" aria-label={webmcp}>

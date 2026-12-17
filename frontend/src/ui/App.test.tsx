@@ -230,6 +230,51 @@ describe('invitation loading feedback', () => {
   });
 });
 
+describe('Copy conversation', () => {
+  beforeEach(() => {
+    sessionStorage.setItem('chat-token', 'test-session-token');
+  });
+
+  it('copies original messages in order, omitting the draft and empty reply', async () => {
+    const fetchMock = mockApi();
+    fetchMock.mockResolvedValueOnce(eventStream({ delta: '**First reply**\n\n- Item' }));
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    render(<App />);
+    const button = screen.getByRole('button', { name: 'Copy conversation' });
+    const textbox = screen.getByLabelText('Message');
+    expect(button).toBeDisabled();
+    fireEvent.change(textbox, { target: { value: 'First *question*' } });
+    expect(button).toBeDisabled();
+    fireEvent.submit(textbox.closest('form')!);
+    await screen.findByText('First reply');
+    fireEvent.change(textbox, { target: { value: 'Second question' } });
+    fireEvent.submit(textbox.closest('form')!);
+    await screen.findByText('Second question');
+    fireEvent.change(textbox, { target: { value: 'Unsent draft' } });
+    await user.click(button);
+    expect(writeText).toHaveBeenCalledWith(
+      'User: First *question*\n\nAgent: **First reply**\n\n- Item\n\nUser: Second question'
+    );
+    expect(await screen.findByText('Conversation copied.')).toBeInTheDocument();
+  });
+
+  it('reports a rejected clipboard write', async () => {
+    mockApi().mockResolvedValueOnce(eventStream({ delta: 'Reply' }));
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Clipboard denied'));
+    render(<App />);
+    const textbox = screen.getByLabelText('Message');
+    fireEvent.change(textbox, { target: { value: 'Question' } });
+    fireEvent.submit(textbox.closest('form')!);
+    await screen.findByText('Reply');
+    await user.click(screen.getByRole('button', { name: 'Copy conversation' }));
+    expect(await screen.findByText('Could not copy conversation.')).toBeInTheDocument();
+    expect(screen.queryByText('Conversation copied.')).not.toBeInTheDocument();
+  });
+});
+
 describe('chat cancellation and recovery', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let sessionCheck: ReturnType<typeof vi.fn<() => Promise<Response>>>;
