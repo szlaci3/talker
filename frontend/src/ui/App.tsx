@@ -57,6 +57,7 @@ function draftPreview(content: string, correction: TranscriptCorrection | null, 
 }
 
 const CONVERSATION_SPEECH_ID = 'conversation';
+const hasContent = (message: Message) => Boolean(message.content.trim());
 
 function conversationLine({ role, content }: Message): string {
   const text = role === 'user' ? content.trim() : speechText(content);
@@ -103,6 +104,7 @@ export default function App() {
   const [gatePending, setGatePending] = useState(false);
   const gateRequestPending = useRef(false);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [copyStatus, setCopyStatus] = useState('');
   const [input, setInput] = useState('');
   const [dictationStatus, setDictationStatus] = useState('');
   const [dictationActive, setDictationActive] = useState(false);
@@ -765,6 +767,27 @@ export default function App() {
     else speechOutput.current?.playParts(CONVERSATION_SPEECH_ID, messages.flatMap(message => speechSegments(conversationLine(message))));
   }
 
+  const copying = copyStatus === 'Copying…';
+  useEffect(() => {
+    if (!copyStatus || copying) return;
+    const timer = window.setTimeout(() => setCopyStatus(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus, copying]);
+
+  async function copyConversation() {
+    const transcript = messages
+      .filter(hasContent)
+      .map(({ role, content }) => `${role === 'user' ? 'User' : 'Agent'}: ${content}`)
+      .join('\n\n');
+    setCopyStatus('Copying…');
+    try {
+      await navigator.clipboard.writeText(transcript);
+      setCopyStatus('Conversation copied.');
+    } catch {
+      setCopyStatus('Could not copy conversation.');
+    }
+  }
+
   const micLabel = dictationActive && !liveActive ? 'Mute' : 'Mic';
   const listenerStatus = dialogActive ? dialogStatus : liveCountdown === null ? dictationStatus : `Sending in ${liveCountdown}…`;
 
@@ -860,6 +883,10 @@ export default function App() {
               : speech.service === 'unavailable'
                 ? <><span title={speech.detail}>Brian voice unavailable.</span> <button type="button" onClick={() => void speechOutput.current?.reconnect()}>Reconnect</button></>
                 : 'Brian voice connects on playback.'}{' '}
+          <button type="button" disabled={copying || !messages.some(hasContent)} onClick={copyConversation}>
+            Copy conversation
+          </button>{' '}
+          {copyStatus && <span>{copyStatus} </span>}
           <button type="button" disabled={!reading && !messages.some(conversationLine)} onClick={toggleConversation}>
             {reading ? 'Stop reading' : 'Read conversation'}
           </button>

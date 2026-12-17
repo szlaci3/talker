@@ -242,6 +242,47 @@ describe('chat cancellation and recovery', () => {
     fetchMock = mockApi(sessionCheck);
   });
 
+  it('copies the original conversation in order without drafts or pending placeholders and briefly confirms success', async () => {
+    fetchMock.mockResolvedValueOnce(eventStream({ delta: '**First**\n\n  second line' }))
+      .mockReturnValueOnce(new Promise<Response>(() => {}));
+    const user = userEvent.setup();
+    render(<App />);
+    const button = screen.getByRole('button', { name: 'Copy conversation' });
+    const textbox = screen.getByLabelText('Message');
+    expect(button).toBeDisabled();
+    await user.type(textbox, 'Explain *this*');
+    fireEvent.submit(textbox.closest('form')!);
+    await screen.findByText('First');
+    await user.type(textbox, 'Next');
+    fireEvent.submit(textbox.closest('form')!);
+    await screen.findByText('Next');
+    await user.type(textbox, 'Unsent');
+
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(button); });
+      expect(writeText).toHaveBeenCalledWith('User: Explain *this*\n\nAgent: **First**\n\n  second line\n\nUser: Next');
+      expect(screen.getByText('Conversation copied.')).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(screen.queryByText('Conversation copied.')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a rejected clipboard write without confirming success', async () => {
+    fetchMock.mockResolvedValueOnce(eventStream({ delta: 'Answer' }));
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+    render(<App />);
+    await user.type(screen.getByLabelText('Message'), 'Question{Enter}');
+    await screen.findByText('Answer');
+    await user.click(screen.getByRole('button', { name: 'Copy conversation' }));
+    expect(await screen.findByText('Could not copy conversation.')).toBeInTheDocument();
+    expect(screen.queryByText('Conversation copied.')).not.toBeInTheDocument();
+  });
+
   it('reads a fixed snapshot and keeps the same keyboard control through loading, stop, completion and error', async () => {
     let reply!: (response: Response) => void;
     fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { reply = resolve; }));
